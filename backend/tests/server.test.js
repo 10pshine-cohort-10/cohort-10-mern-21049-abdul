@@ -13,6 +13,7 @@ describe('Server startup', function () {
     const databaseModulePath = require.resolve('../src/config/database')
     /** @type {typeof import('../src/config/database')} */
     const originalConnectDatabase = require(databaseModulePath)
+    const originalJwtSecret = process.env.JWT_SECRET
     const serverModulePath = require.resolve('../src/server')
     /** @type {NodeModule | undefined} */
     const originalServerModule = require.cache[serverModulePath]
@@ -64,6 +65,8 @@ describe('Server startup', function () {
     }
 
     try {
+      process.env.JWT_SECRET =
+        'test-only-jwt-secret-with-more-than-thirty-two-characters'
       databaseModule.exports = mockConnectDatabase
       app.listen = mockListen
       User.init = mockUserInit
@@ -97,6 +100,11 @@ describe('Server startup', function () {
       app.listen = originalListen
       User.init = originalUserInit
       databaseModule.exports = originalConnectDatabase
+      if (originalJwtSecret === undefined) {
+        delete process.env.JWT_SECRET
+      } else {
+        process.env.JWT_SECRET = originalJwtSecret
+      }
       if (originalServerModule) {
         require.cache[serverModulePath] = originalServerModule
       } else {

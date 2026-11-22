@@ -228,7 +228,9 @@ function RegistrationForm() {
       </form>
 
       <p className="registration-card__footer">
-        Your account details stay private and secure.
+        Your account details stay private and secure. <br />
+        Already have an account?{' '}
+        <a href="#login">Log in</a>
       </p>
     </div>
   )

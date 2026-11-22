@@ -5,11 +5,21 @@ require('dotenv').config()
 const app = require('./app')
 const connectDatabase = require('./config/database')
 const User = require('./models/User')
+const { getJwtSecret } = require('./config/auth')
 
 const port = process.env.PORT || 5000
 
 /** @returns {Promise<void>} */
 async function startServer() {
+  try {
+    getJwtSecret()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('JWT configuration error:', message)
+    process.exit(1)
+    return
+  }
+
   try {
     await connectDatabase()
     await User.init()
