@@ -1,3 +1,5 @@
+// @ts-check
+
 require('dotenv').config()
 
 const app = require('./app')
@@ -6,6 +8,7 @@ const User = require('./models/User')
 
 const port = process.env.PORT || 5000
 
+/** @returns {Promise<void>} */
 async function startServer() {
   try {
     await connectDatabase()
