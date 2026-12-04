@@ -1,12 +1,37 @@
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "Segoe UI", sans-serif;
-  color: #183326;
-  background: #f3f7f1;
+  color: #24202f;
+  background: #ffffff;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  --color-brand-start: #171329;
+  --color-brand-end: #35256a;
+  --color-brand-text: #ffffff;
+  --color-brand-muted: #d1cbe2;
+  --color-brand-accent: #cbbcff;
+  --color-form-background: #fbfbfd;
+  --color-heading: #1f1b29;
+  --color-text: #2b2634;
+  --color-label: #40394d;
+  --color-muted: #706978;
+  --color-placeholder: #aaa5b3;
+  --color-border: #ddd9e5;
+  --color-input: #ffffff;
+  --color-accent: #7457d9;
+  --color-accent-dark: #5e43bd;
+  --color-accent-hover: #6549c8;
+  --color-accent-soft: #f1edff;
+  --color-focus: rgba(116, 87, 217, 0.16);
+  --color-error: #9f2d46;
+  --color-error-border: #f1bcc7;
+  --color-error-background: #fff5f7;
+  --color-success: #2f6a50;
+  --color-success-border: #b9daca;
+  --color-success-background: #f3fbf7;
 }
 
 body {
