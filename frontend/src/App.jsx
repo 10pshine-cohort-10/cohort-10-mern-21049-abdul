@@ -1,7 +1,12 @@
 import RegistrationForm from './components/RegistrationForm.jsx'
+import EmailVerification from './components/EmailVerification.jsx'
 import './App.css'
 
 function App() {
+  if (window.location.pathname === '/verify-email') {
+    return <EmailVerification />
+  }
+
   return (
     <main className="registration-page">
       <section className="brand-panel" aria-label="NoteNest introduction">

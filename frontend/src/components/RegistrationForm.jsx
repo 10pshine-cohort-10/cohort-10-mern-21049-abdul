@@ -91,15 +91,8 @@ function RegistrationForm() {
       )
       setValues(initialValues)
     } catch (error) {
-      if (error.status === 409) {
-        setErrorTitle('Email already registered')
-        setErrorMessage(
-          'An account with this email already exists. Please log in or use a different email address.',
-        )
-      } else {
-        setErrorTitle('')
-        setErrorMessage(error.message)
-      }
+      setErrorTitle('')
+      setErrorMessage(error.message)
     } finally {
       setLoading(false)
     }
