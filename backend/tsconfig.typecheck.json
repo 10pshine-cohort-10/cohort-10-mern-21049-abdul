@@ -10,5 +10,13 @@
     "target": "ES2022",
     "types": ["node", "mocha"]
   },
-  "files": ["src/server.js", "tests/server.test.js"]
+  "files": [
+    "src/server.js",
+    "tests/server.test.js",
+    "src/models/User.js",
+    "src/services/authService.js",
+    "src/services/emailService.js",
+    "src/controllers/authController.js",
+    "tests/auth.test.js"
+  ]
 }

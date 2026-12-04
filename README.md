@@ -111,11 +111,14 @@ Registration creates an unverified account and emails a single-use verification
 link. The verification token expires after 24 hours; MongoDB stores only its
 SHA-256 hash. The frontend submits the link token in the request body to
 `POST /api/auth/verify-email`. The link carries its token in the URL fragment,
-which is not sent to the frontend web server in HTTP requests. If any required
-SMTP setting is missing or invalid, registration fails with a
-service-unavailable response and does not create an account. Configure SMTP
-with your email provider's host, port, TLS mode, username, password/app
-password, and a verified sender address before accepting registrations.
+which is not sent to the frontend web server in HTTP requests. If SMTP
+configuration is missing or invalid, registration returns HTTP 503 before an
+account is persisted. An SMTP delivery failure can return HTTP 500 after an
+unverified account and its hashed pending credentials are stored. Retrying
+registration for that address safely retries delivery without replacing those
+pending credentials. Configure SMTP with your email provider's host, port,
+TLS mode, username, password/app password, and a verified sender address
+before accepting registrations.
 
 The public registration endpoint is limited to five requests per IP address in
 each 15-minute window. Excess requests receive HTTP 429; verification and

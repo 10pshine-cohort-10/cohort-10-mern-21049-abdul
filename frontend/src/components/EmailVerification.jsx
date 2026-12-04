@@ -1,17 +1,55 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { verifyEmail } from '../services/authService.js'
 
+/** @typedef {import('../services/authService.js').VerifyEmailResponse} VerifyEmailResponse */
+
 function EmailVerification() {
-  const [token] = useState(() =>
-    new URLSearchParams(window.location.hash.slice(1)).get('token'),
+  /** @type {string | null} */
+  const tokenFromUrl = new URLSearchParams(window.location.hash.slice(1)).get(
+    'token',
   )
+  const [token] = useState(tokenFromUrl)
   const [message, setMessage] = useState(() =>
     token
       ? 'Verifying your email address...'
       : 'This verification link is invalid or has expired.',
   )
   const [error, setError] = useState(!token)
+  const [loading, setLoading] = useState(Boolean(token))
   const verificationStarted = useRef(false)
+  const verificationInFlight = useRef(false)
+
+  /** @type {(result: VerifyEmailResponse) => void} */
+  const handleVerificationSuccess = useCallback((result) => {
+    setError(false)
+    setMessage(result.message)
+  }, [])
+
+  const runVerification = useCallback(async () => {
+    if (!token || verificationInFlight.current) {
+      return
+    }
+
+    verificationInFlight.current = true
+    setLoading(true)
+    setError(false)
+    setMessage('Verifying your email address...')
+
+    try {
+      const result = await verifyEmail(token)
+      handleVerificationSuccess(result)
+    } catch (verificationError) {
+      setError(true)
+      setMessage(
+        verificationError instanceof Error
+          ? verificationError.message
+          : 'Email verification could not be completed.',
+      )
+    } finally {
+      verificationInFlight.current = false
+      setLoading(false)
+    }
+  }, [handleVerificationSuccess, token])
 
   useEffect(() => {
     if (verificationStarted.current) {
@@ -21,17 +59,10 @@ function EmailVerification() {
 
     window.history.replaceState({}, '', '/verify-email')
 
-    if (!token) {
-      return
+    if (token) {
+      void Promise.resolve().then(runVerification)
     }
-
-    verifyEmail(token)
-      .then((result) => setMessage(result.message))
-      .catch((verificationError) => {
-        setError(true)
-        setMessage(verificationError.message)
-      })
-  }, [token])
+  }, [runVerification, token])
 
   return (
     <main className="registration-page">
@@ -46,6 +77,16 @@ function EmailVerification() {
           >
             {message}
           </p>
+          {error && token && (
+            <button
+              className="register-button"
+              type="button"
+              onClick={() => void runVerification()}
+              disabled={loading}
+            >
+              {loading ? 'Verifying...' : 'Retry verification'}
+            </button>
+          )}
         </div>
       </section>
     </main>

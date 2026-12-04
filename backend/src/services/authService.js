@@ -1,27 +1,36 @@
+// @ts-check
+
 const bcrypt = require('bcrypt')
 const crypto = require('node:crypto')
 const User = require('../models/User')
 const emailService = require('./emailService')
+
+/** @typedef {{ _id: import('mongoose').Types.ObjectId, email: string }} VerificationRecipient */
+/** @typedef {{ token: string, tokenHash: string, expiresAt: Date }} EmailVerificationToken */
 
 const EMAIL_VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000
 const REGISTRATION_MESSAGE =
   'If registration is possible for this address, verification instructions will be sent.'
 
 class AuthError extends Error {
+  /** @param {number} statusCode @param {string} message */
   constructor(statusCode, message) {
     super(message)
     this.statusCode = statusCode
   }
 }
 
+/** @param {unknown} email @returns {string} */
 function normalizeEmail(email) {
   return typeof email === 'string' ? email.trim().toLowerCase() : ''
 }
 
+/** @param {string} email @returns {boolean} */
 function validateEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 }
 
+/** @returns {EmailVerificationToken} */
 function createEmailVerificationToken() {
   const token = crypto.randomBytes(32).toString('hex')
 
@@ -32,21 +41,68 @@ function createEmailVerificationToken() {
   }
 }
 
+/**
+ * Persist a token bound to the pending credential set before sending it.
+ * Legacy unverified records are moved into the pending set during this update.
+ * @param {VerificationRecipient} user
+ * @returns {Promise<void>}
+ */
 async function sendEmailVerification(user) {
   const verification = createEmailVerificationToken()
 
-  user.emailVerificationTokenHash = verification.tokenHash
-  user.emailVerificationExpiresAt = verification.expiresAt
-  await user.save()
+  const result = await User.updateOne(
+    {
+      _id: user._id,
+      emailVerified: { $ne: true },
+      $or: [
+        {
+          'pendingCredentials.fullName': { $type: 'string' },
+          'pendingCredentials.passwordHash': { $type: 'string' },
+        },
+        {
+          fullName: { $type: 'string' },
+          passwordHash: { $type: 'string' },
+        },
+      ],
+    },
+    [
+      {
+        $set: {
+          pendingCredentials: {
+            fullName: {
+              $ifNull: ['$pendingCredentials.fullName', '$fullName'],
+            },
+            passwordHash: {
+              $ifNull: [
+                '$pendingCredentials.passwordHash',
+                '$passwordHash',
+              ],
+            },
+            verificationTokenHash: verification.tokenHash,
+          },
+          emailVerificationTokenHash: verification.tokenHash,
+          emailVerificationExpiresAt: verification.expiresAt,
+        },
+      },
+      { $unset: ['fullName', 'passwordHash'] },
+    ],
+  )
+
+  if (result.matchedCount !== 1) {
+    throw new Error('Pending credentials could not be prepared for verification.')
+  }
+
   await emailService.sendVerificationEmail(user.email, verification.token)
 }
 
+/** @param {unknown} body @returns {Promise<{ message: string }>} */
 async function registerUser(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new AuthError(400, 'Request body must be a valid JSON object.')
   }
 
-  const { fullName, email, password, confirmPassword } = body
+  const { fullName, email, password, confirmPassword } =
+    /** @type {Record<string, unknown>} */ (body)
 
   if (typeof fullName !== 'string') {
     throw new AuthError(400, 'Full name must be a string.')
@@ -117,50 +173,78 @@ async function registerUser(body) {
   }
 
   const passwordHash = await bcrypt.hash(password, 10)
+  const verification = createEmailVerificationToken()
 
   let user
   try {
     user = await User.create({
-      fullName: normalizedFullName,
       email: normalizedEmail,
-      passwordHash,
+      emailVerified: false,
+      emailVerificationTokenHash: verification.tokenHash,
+      emailVerificationExpiresAt: verification.expiresAt,
+      pendingCredentials: {
+        fullName: normalizedFullName,
+        passwordHash,
+        verificationTokenHash: verification.tokenHash,
+      },
     })
   } catch (error) {
-    if (error && error.code === 11000) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 11000
+    ) {
       return { message: REGISTRATION_MESSAGE }
     }
     throw error
   }
 
-  await sendEmailVerification(user)
+  await emailService.sendVerificationEmail(user.email, verification.token)
   return { message: REGISTRATION_MESSAGE }
 }
 
+/**
+ * Promote pending credentials only when both stored token hashes match.
+ * @param {unknown} token
+ * @returns {Promise<boolean>}
+ */
 async function verifyEmail(token) {
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
     return false
   }
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex')
-  const user = await User.findOneAndUpdate(
+  const result = await User.updateOne(
     {
       emailVerificationTokenHash: tokenHash,
+      'pendingCredentials.verificationTokenHash': tokenHash,
+      'pendingCredentials.fullName': { $type: 'string' },
+      'pendingCredentials.passwordHash': { $type: 'string' },
       emailVerificationExpiresAt: {
         $gt: new Date(),
       },
-      emailVerified: false,
+      emailVerified: { $ne: true },
     },
-    {
-      $set: { emailVerified: true },
-      $unset: {
-        emailVerificationTokenHash: 1,
-        emailVerificationExpiresAt: 1,
+    [
+      {
+        $set: {
+          emailVerified: true,
+          fullName: '$pendingCredentials.fullName',
+          passwordHash: '$pendingCredentials.passwordHash',
+        },
       },
-    },
-    { new: true },
+      {
+        $unset: [
+          'pendingCredentials',
+          'emailVerificationTokenHash',
+          'emailVerificationExpiresAt',
+        ],
+      },
+    ],
   )
 
-  return Boolean(user)
+  return result.modifiedCount === 1
 }
 
 module.exports = { AuthError, registerUser, verifyEmail }

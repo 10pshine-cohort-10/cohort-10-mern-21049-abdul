@@ -1,5 +1,8 @@
+// @ts-check
+
 const nodemailer = require('nodemailer')
 
+/** @returns {boolean} */
 function isConfigured() {
   if (
     !process.env.SMTP_HOST ||
@@ -24,8 +27,21 @@ function isConfigured() {
   }
 }
 
+/**
+ * @param {string} email
+ * @param {string} token
+ * @returns {Promise<void>}
+ */
 async function sendVerificationEmail(email, token) {
-  if (!isConfigured()) {
+  if (
+    !isConfigured() ||
+    !process.env.SMTP_HOST ||
+    !process.env.SMTP_PORT ||
+    !process.env.SMTP_USER ||
+    !process.env.SMTP_PASS ||
+    !process.env.SMTP_FROM ||
+    !process.env.CLIENT_URL
+  ) {
     throw new Error('SMTP settings are incomplete.')
   }
 

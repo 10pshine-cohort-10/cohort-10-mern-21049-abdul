@@ -1,3 +1,23 @@
+/** @typedef {{ message: string }} ApiMessageResponse */
+/** @typedef {ApiMessageResponse} VerifyEmailResponse */
+
+/**
+ * @param {unknown} value
+ * @returns {value is ApiMessageResponse}
+ */
+function hasMessage(value) {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'message' in value &&
+    typeof value.message === 'string'
+  )
+}
+
+/**
+ * @param {{ fullName: string, email: string, password: string, confirmPassword: string }} registrationData
+ * @returns {Promise<ApiMessageResponse>}
+ */
 export async function registerUser(registrationData) {
   let response
 
@@ -15,25 +35,34 @@ export async function registerUser(registrationData) {
     )
   }
 
+  /** @type {unknown} */
   let result
 
   try {
-    result = await response.json()
+    result = /** @type {unknown} */ (await response.json())
   } catch {
     throw new Error('The server returned an unexpected response.')
   }
 
+  if (!hasMessage(result)) {
+    throw new Error('The server returned an unexpected response.')
+  }
+
   if (!response.ok) {
-    const error = new Error(
-      result.message || 'Registration could not be completed.',
+    const error = Object.assign(
+      new Error(result.message || 'Registration could not be completed.'),
+      { status: response.status },
     )
-    error.status = response.status
     throw error
   }
 
   return result
 }
 
+/**
+ * @param {string} token
+ * @returns {Promise<VerifyEmailResponse>}
+ */
 export async function verifyEmail(token) {
   let response
 
@@ -51,16 +80,23 @@ export async function verifyEmail(token) {
     )
   }
 
+  /** @type {unknown} */
   let result
 
   try {
-    result = await response.json()
+    result = /** @type {unknown} */ (await response.json())
   } catch {
     throw new Error('The server returned an unexpected response.')
   }
 
+  if (!hasMessage(result)) {
+    throw new Error('The server returned an unexpected response.')
+  }
+
   if (!response.ok) {
-    throw new Error(result.message || 'Email verification could not be completed.')
+    throw new Error(
+      result.message || 'Email verification could not be completed.',
+    )
   }
 
   return result

@@ -1,10 +1,40 @@
+// @ts-check
+
 const mongoose = require('mongoose')
+
+/** @this {import('mongoose').Document} */
+function isEmailVerified() {
+  return this.get('emailVerified') === true
+}
+
+const pendingCredentialsSchema = new mongoose.Schema(
+  {
+    fullName: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: [2, 'Full name must be at least 2 characters'],
+      maxlength: [100, 'Full name must be 100 characters or fewer'],
+    },
+    passwordHash: {
+      type: String,
+      required: true,
+      select: false,
+    },
+    verificationTokenHash: {
+      type: String,
+      required: true,
+      select: false,
+    },
+  },
+  { _id: false },
+)
 
 const userSchema = new mongoose.Schema(
   {
     fullName: {
       type: String,
-      required: [true, 'Full name is required'],
+      required: isEmailVerified,
       trim: true,
       minlength: [2, 'Full name must be at least 2 characters'],
       maxlength: [100, 'Full name must be 100 characters or fewer'],
@@ -19,7 +49,7 @@ const userSchema = new mongoose.Schema(
     },
     passwordHash: {
       type: String,
-      required: [true, 'Password hash is required'],
+      required: isEmailVerified,
       select: false,
     },
     emailVerified: {
@@ -32,6 +62,10 @@ const userSchema = new mongoose.Schema(
     },
     emailVerificationExpiresAt: {
       type: Date,
+      select: false,
+    },
+    pendingCredentials: {
+      type: pendingCredentialsSchema,
       select: false,
     },
   },

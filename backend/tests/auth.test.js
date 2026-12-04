@@ -1,3 +1,5 @@
+// @ts-check
+
 const { expect } = require('chai')
 const mongoose = require('mongoose')
 const { MongoMemoryServer } = require('mongodb-memory-server')
@@ -10,11 +12,43 @@ const User = require('../src/models/User')
 const emailService = require('../src/services/emailService')
 const registrationLimiter = require('../src/middleware/registrationLimiter')
 
+/** @typedef {{ email: string, token: string }} CapturedEmail */
+/** @typedef {Record<string, string | undefined>} SavedEnvironment */
+/** @typedef {(email: string, token: string) => Promise<void>} VerificationEmailSender */
+
+/**
+ * @template T
+ * @param {T} document
+ * @returns {NonNullable<T>}
+ */
+function requireDocument(document) {
+  if (document == null) {
+    throw new Error('Expected the user record to exist.')
+  }
+  return document
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function requireString(value) {
+  if (typeof value !== 'string') {
+    throw new Error('Expected the stored credential to be a string.')
+  }
+  return value
+}
+
 describe('User registration', function () {
+  /** @type {import('mongodb-memory-server').MongoMemoryServer} */
   let mongoServer
+  /** @type {ReturnType<typeof supertest>} */
   let request
+  /** @type {CapturedEmail[]} */
   let deliveredEmails
+  /** @type {VerificationEmailSender} */
   let originalSendVerificationEmail
+  /** @type {SavedEnvironment} */
   let originalEnvironment
 
   before(async function () {
@@ -45,9 +79,11 @@ describe('User registration', function () {
     process.env.CLIENT_URL = 'http://localhost:5173'
 
     originalSendVerificationEmail = emailService.sendVerificationEmail
-    emailService.sendVerificationEmail = async (email, token) => {
+    /** @type {VerificationEmailSender} */
+    const captureVerificationEmail = async (email, token) => {
       deliveredEmails.push({ email, token })
     }
+    emailService.sendVerificationEmail = captureVerificationEmail
   })
 
   after(async function () {
@@ -89,10 +125,24 @@ describe('User registration', function () {
     expect(deliveredEmails).to.have.length(1)
     expect(deliveredEmails[0].email).to.equal('user@example.com')
 
-    const storedUser = await User.findOne({ email: 'user@example.com' }).select(
-      '+emailVerificationTokenHash',
+    const storedUser = requireDocument(
+      await User.findOne({ email: 'user@example.com' }).select(
+        '+emailVerificationTokenHash +pendingCredentials +pendingCredentials.passwordHash +pendingCredentials.verificationTokenHash',
+      ),
     )
     expect(storedUser.emailVerified).to.equal(false)
+    expect(storedUser.fullName).to.equal(undefined)
+    expect(storedUser.passwordHash).to.equal(undefined)
+    const pendingCredentials = requireDocument(storedUser.pendingCredentials)
+    const pendingPasswordHash = requireString(pendingCredentials.passwordHash)
+    expect(pendingCredentials.fullName).to.equal('Example User')
+    expect(pendingPasswordHash).not.to.equal('SecurePassword123')
+    expect(
+      await bcrypt.compare('SecurePassword123', pendingPasswordHash),
+    ).to.equal(true)
+    expect(pendingCredentials.verificationTokenHash).to.equal(
+      storedUser.emailVerificationTokenHash,
+    )
     expect(storedUser.emailVerificationTokenHash).to.equal(
       crypto
         .createHash('sha256')
@@ -289,6 +339,55 @@ describe('User registration', function () {
     expect(existingAddressResponse.body).not.to.have.property('email')
     expect(existingAddressResponse.body).not.to.have.property('user')
     expect(await User.countDocuments({})).to.equal(1)
+
+    const storedUser = requireDocument(
+      await User.findOne({
+        email: 'duplicate@example.com',
+      }).select(
+        '+emailVerificationTokenHash +pendingCredentials +pendingCredentials.passwordHash +pendingCredentials.verificationTokenHash',
+      ),
+    )
+    const pendingCredentials = requireDocument(storedUser.pendingCredentials)
+    const pendingPasswordHash = requireString(pendingCredentials.passwordHash)
+    expect(pendingCredentials.fullName).to.equal('Example User')
+    expect(pendingCredentials.verificationTokenHash).to.equal(
+      storedUser.emailVerificationTokenHash,
+    )
+    expect(
+      await bcrypt.compare('SecurePassword123', pendingPasswordHash),
+    ).to.equal(true)
+    expect(
+      await bcrypt.compare('AnotherPassword123', pendingPasswordHash),
+    ).to.equal(false)
+    expect(deliveredEmails).to.have.length(2)
+
+    const staleTokenResponse = await request
+      .post('/api/auth/verify-email')
+      .send({ token: deliveredEmails[0].token })
+    const currentTokenResponse = await request
+      .post('/api/auth/verify-email')
+      .send({ token: deliveredEmails[1].token })
+    expect(staleTokenResponse.status).to.equal(400)
+    expect(currentTokenResponse.status).to.equal(200)
+
+    const verifiedUser = requireDocument(
+      await User.findOne({ email: 'duplicate@example.com' }).select(
+        '+passwordHash',
+      ),
+    )
+    expect(verifiedUser.fullName).to.equal('Example User')
+    expect(
+      await bcrypt.compare(
+        'SecurePassword123',
+        requireString(verifiedUser.passwordHash),
+      ),
+    ).to.equal(true)
+    expect(
+      await bcrypt.compare(
+        'AnotherPassword123',
+        requireString(verifiedUser.passwordHash),
+      ),
+    ).to.equal(false)
   })
 
   it('returns the same public response for a verified email address', async function () {
@@ -307,11 +406,35 @@ describe('User registration', function () {
 
     const existingAddressResponse = await request
       .post('/api/auth/register')
-      .send(registration)
+      .send({
+        ...registration,
+        fullName: 'Replacement Name',
+        password: 'ReplacementPassword123',
+        confirmPassword: 'ReplacementPassword123',
+      })
 
     expect(existingAddressResponse.status).to.equal(newAddressResponse.status)
     expect(existingAddressResponse.body).to.deep.equal(newAddressResponse.body)
     expect(deliveredEmails).to.have.length(1)
+
+    const storedUser = requireDocument(
+      await User.findOne({
+        email: registration.email,
+      }).select('+passwordHash'),
+    )
+    expect(storedUser.fullName).to.equal(registration.fullName)
+    expect(
+      await bcrypt.compare(
+        registration.password,
+        requireString(storedUser.passwordHash),
+      ),
+    ).to.equal(true)
+    expect(
+      await bcrypt.compare(
+        'ReplacementPassword123',
+        requireString(storedUser.passwordHash),
+      ),
+    ).to.equal(false)
   })
 
   it('returns a generic response after a concurrent duplicate-key race', async function () {
@@ -323,25 +446,36 @@ describe('User registration', function () {
     }
     const originalFindOne = User.findOne
     let initialLookups = 0
-    let releaseInitialLookups
+    /** @type {() => void} */
+    let releaseInitialLookups = () => {}
+    /** @type {Promise<void>} */
     const initialLookupBarrier = new Promise((resolve) => {
       releaseInitialLookups = resolve
     })
 
-    User.findOne = function (filter, ...args) {
-      if (filter && filter.email === registration.email && initialLookups < 2) {
+    /** @param {Parameters<typeof User.findOne>[0]} filter */
+    const synchronizedFindOne = (filter) => {
+      if (
+        typeof filter === 'object' &&
+        filter !== null &&
+        'email' in filter &&
+        filter.email === registration.email &&
+        initialLookups < 2
+      ) {
         initialLookups += 1
         if (initialLookups === 2) {
           releaseInitialLookups()
         }
 
         return initialLookupBarrier.then(() =>
-          originalFindOne.call(this, filter, ...args),
+          originalFindOne.call(User, filter),
         )
       }
 
-      return originalFindOne.call(this, filter, ...args)
+      return originalFindOne.call(User, filter)
     }
+    // @ts-expect-error The promise wrapper is an awaitable test barrier for User.findOne.
+    User.findOne = synchronizedFindOne
 
     try {
       const responses = await Promise.all([
@@ -384,12 +518,18 @@ describe('User registration', function () {
     expect(response.body).not.to.have.property('passwordHash')
     expect(response.body).not.to.have.property('confirmPassword')
 
-    const storedUser = await User.findOne({ email: 'hash@example.com' }).select(
-      '+passwordHash',
+    const storedUser = requireDocument(
+      await User.findOne({ email: 'hash@example.com' }).select(
+        '+pendingCredentials +pendingCredentials.passwordHash',
+      ),
     )
-    expect(storedUser.passwordHash).to.be.a('string')
-    expect(storedUser.passwordHash).not.to.equal(password)
-    expect(await bcrypt.compare(password, storedUser.passwordHash)).to.equal(
+    const pendingCredentials = requireDocument(storedUser.pendingCredentials)
+    const pendingPasswordHash = requireString(pendingCredentials.passwordHash)
+    expect(pendingPasswordHash).to.be.a('string')
+    expect(pendingPasswordHash).not.to.equal(password)
+    expect(
+      await bcrypt.compare(password, pendingPasswordHash),
+    ).to.equal(
       true,
     )
   })
@@ -409,10 +549,20 @@ describe('User registration', function () {
 
     expect(response.status).to.equal(200)
     expect(response.body.message).to.equal('Email address verified.')
-    const storedUser = await User.findOne({ email: 'verified@example.com' }).select(
-      '+emailVerificationTokenHash',
+    const storedUser = requireDocument(
+      await User.findOne({ email: 'verified@example.com' }).select(
+        '+passwordHash +pendingCredentials +emailVerificationTokenHash',
+      ),
     )
     expect(storedUser.emailVerified).to.equal(true)
+    expect(storedUser.fullName).to.equal('Example User')
+    expect(
+      await bcrypt.compare(
+        'SecurePassword123',
+        requireString(storedUser.passwordHash),
+      ),
+    ).to.equal(true)
+    expect(storedUser.pendingCredentials).to.equal(undefined)
     expect(storedUser.emailVerificationTokenHash).to.equal(undefined)
   })
 
@@ -463,7 +613,9 @@ describe('User registration', function () {
     expect(response.body.message).to.equal(
       'Verification token is invalid or has expired.',
     )
-    const storedUser = await User.findOne({ email: 'expired@example.com' })
+    const storedUser = requireDocument(
+      await User.findOne({ email: 'expired@example.com' }),
+    )
     expect(storedUser.emailVerified).to.equal(false)
   })
 
@@ -498,7 +650,9 @@ describe('User registration', function () {
     expect(renewedToken).not.to.equal(expiredToken)
     expect(expiredTokenResponse.status).to.equal(400)
     expect(renewedTokenResponse.status).to.equal(200)
-    const user = await User.findOne({ email: registration.email })
+    const user = requireDocument(
+      await User.findOne({ email: registration.email }),
+    )
     expect(user.emailVerified).to.equal(true)
   })
 
@@ -519,26 +673,33 @@ describe('User registration', function () {
       'SMTP_FROM',
       'CLIENT_URL',
     ]
+    /** @type {SavedEnvironment} */
     const originalEnvironment = Object.fromEntries(
       environmentKeys.map((key) => [key, process.env[key]]),
     )
     let deliveryAttempts = 0
 
     try {
-      emailService.sendVerificationEmail = async (email, token) => {
+      /** @type {VerificationEmailSender} */
+      const failThenCaptureVerificationEmail = async (email, token) => {
         deliveryAttempts += 1
         if (deliveryAttempts === 1) {
           throw new Error('Test SMTP delivery failure.')
         }
         deliveredEmails.push({ email, token })
       }
+      emailService.sendVerificationEmail = failThenCaptureVerificationEmail
 
       const failedResponse = await request
         .post('/api/auth/register')
         .send(registration)
-      const unverifiedUser = await User.findOne({
-        email: registration.email,
-      }).select('+emailVerificationTokenHash')
+      const unverifiedUser = requireDocument(
+        await User.findOne({
+          email: registration.email,
+        }).select(
+          '+emailVerificationTokenHash +pendingCredentials +pendingCredentials.passwordHash',
+        ),
+      )
 
       expect(failedResponse.status).to.equal(500)
       expect(unverifiedUser.emailVerified).to.equal(false)
