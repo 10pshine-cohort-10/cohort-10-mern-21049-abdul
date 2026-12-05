@@ -9,6 +9,7 @@ const crypto = require('node:crypto')
 
 const app = require('../src/app')
 const User = require('../src/models/User')
+const authService = require('../src/services/authService')
 const emailService = require('../src/services/emailService')
 const registrationLimiter = require('../src/middleware/registrationLimiter')
 
@@ -435,6 +436,83 @@ describe('User registration', function () {
         requireString(storedUser.passwordHash),
       ),
     ).to.equal(false)
+  })
+
+  it('returns the generic response when the account is verified during registration', async function () {
+    const registration = {
+      fullName: 'Example User',
+      email: 'concurrent-verification@example.com',
+      password: 'SecurePassword123',
+      confirmPassword: 'SecurePassword123',
+    }
+    await request.post('/api/auth/register').send(registration)
+
+    const originalUpdateOne = User.updateOne
+    const runOriginalUpdateOne = originalUpdateOne.bind(User)
+    let verificationInProgress = false
+    let verificationCompleted = false
+    // @ts-expect-error The wrapper simulates verification completing before the guarded update.
+    User.updateOne = async function (filter, update) {
+      if (verificationInProgress) {
+        return runOriginalUpdateOne(filter, update)
+      }
+
+      if (
+        !verificationCompleted &&
+        typeof filter === 'object' &&
+        filter !== null &&
+        '_id' in filter &&
+        'emailVerified' in filter
+      ) {
+        verificationCompleted = true
+        verificationInProgress = true
+        try {
+          expect(
+            await authService.verifyEmail(deliveredEmails[0].token),
+          ).to.equal(true)
+        } finally {
+          verificationInProgress = false
+        }
+      }
+
+      return runOriginalUpdateOne(filter, update)
+    }
+
+    try {
+      const response = await request.post('/api/auth/register').send({
+        ...registration,
+        fullName: 'Replacement Name',
+        password: 'ReplacementPassword123',
+        confirmPassword: 'ReplacementPassword123',
+      })
+
+      expect(response.status).to.equal(202)
+      expect(response.body.message).to.include('verification instructions')
+      expect(verificationCompleted).to.equal(true)
+      expect(deliveredEmails).to.have.length(1)
+
+      const verifiedUser = requireDocument(
+        await User.findOne({ email: registration.email }).select(
+          '+passwordHash',
+        ),
+      )
+      expect(verifiedUser.emailVerified).to.equal(true)
+      expect(verifiedUser.fullName).to.equal(registration.fullName)
+      expect(
+        await bcrypt.compare(
+          registration.password,
+          requireString(verifiedUser.passwordHash),
+        ),
+      ).to.equal(true)
+      expect(
+        await bcrypt.compare(
+          'ReplacementPassword123',
+          requireString(verifiedUser.passwordHash),
+        ),
+      ).to.equal(false)
+    } finally {
+      User.updateOne = originalUpdateOne
+    }
   })
 
   it('returns a generic response after a concurrent duplicate-key race', async function () {

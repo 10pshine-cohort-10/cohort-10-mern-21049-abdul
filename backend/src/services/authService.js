@@ -89,6 +89,11 @@ async function sendEmailVerification(user) {
   )
 
   if (result.matchedCount !== 1) {
+    const currentUser = await User.findById(user._id).select('emailVerified')
+    if (currentUser?.emailVerified === true) {
+      return
+    }
+
     throw new Error('Pending credentials could not be prepared for verification.')
   }
 
